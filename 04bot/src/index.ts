@@ -1,5 +1,6 @@
 import path from 'path';
 
+import { parseCommand } from './Actions.js';
 import { Bot } from './Bot.js';
 import { GuiServer } from './gui/GuiServer.js';
 
@@ -31,7 +32,11 @@ if (process.argv.includes('--help') || (commands.length === 0 && !gui)) {
   --gui             open a watch page: live messages, a world view, and a command box.
                     Stays connected until you stop it with ctrl+c.
   --gui-port <n>    port for that page, default 4004
-  --cmd <command>   a :: command WITHOUT the leading "::" (repeatable, run in order)
+  --cmd <command>   an action or a :: command, repeatable and run in order:
+                      walk <x> <z> [run]        oploc <x> <z> <locId> [op]
+                      opobj <x> <z> <objId>     opnpc <slot> [op]
+                      opheld <obj> <slot> <com> button <component>
+                      continue <component>      anything else is a :: command
   --user <name>     default "bot"
   --pass <pw>       default "x"
   --host <host>     default 127.0.0.1
@@ -86,7 +91,7 @@ try {
 
     for (const command of commands) {
         await bot.wait(delay);
-        bot.cheat(command);
+        bot.act(parseCommand(command));
     }
 
     if (gui) {

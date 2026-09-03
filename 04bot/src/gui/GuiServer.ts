@@ -3,6 +3,7 @@ import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
 
+import { parseCommand } from '../Actions.js';
 import { Bot } from '../Bot.js';
 import { Entity } from '../WorldState.js';
 
@@ -82,8 +83,12 @@ export class GuiServer {
                 req.on('end', () => {
                     const command = (JSON.parse(body || '{}').command ?? '').trim();
                     if (command) {
-                        this.bot.cheat(command.replace(/^::/, ''));
-                        this.broadcast('sent', { command });
+                        try {
+                            this.bot.act(parseCommand(command));
+                            this.broadcast('sent', { command });
+                        } catch (err) {
+                            this.broadcast('message', { text: `error: ${err instanceof Error ? err.message : String(err)}` });
+                        }
                     }
                     res.writeHead(204).end();
                 });

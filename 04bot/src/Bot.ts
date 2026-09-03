@@ -2,10 +2,11 @@ import { EventEmitter } from 'events';
 import net from 'net';
 import { WebSocket } from 'ws';
 
+import { Action } from './Actions.js';
 import Isaac from './Isaac.js';
 import Packet from './Packet.js';
 import { Rsa } from './Rsa.js';
-import { SERVER_PROT } from './ServerProt.js';
+import { CLIENT_PROT, SERVER_PROT } from './ServerProt.js';
 import { Entity, WorldState } from './WorldState.js';
 import { Wire, tcpWire, wsWire } from './proxy/Wire.js';
 
@@ -217,18 +218,27 @@ export class Bot extends EventEmitter {
 
     // ---- game packets ----
 
-    private sendPacket(opcode: number, payload?: Packet): void {
+    private sendPacket(opcode: number, payload?: Packet, name?: string): void {
         if (!this.isaacOut || this.closed) {
             return;
         }
 
+        const def = CLIENT_PROT[opcode];
         const out = new Packet(512);
         out.p1((opcode + this.isaacOut.nextInt()) & 0xff);
+
         if (payload) {
-            out.p1(payload.length);
+            // only variable-length prots carry a length prefix; fixed ones must not
+            if (def?.length === -1) {
+                out.p1(payload.length);
+            } else if (def?.length === -2) {
+                out.p2(payload.length);
+            }
             out.pdata(payload.slice());
         }
+
         this.send(out.slice());
+        void name;
     }
 
     /** Send a `::` command. Pass it without the leading `::`. */
@@ -237,6 +247,15 @@ export class Bot extends EventEmitter {
         payload.pjstr(command);
         this.sendPacket(CLIENT_CHEAT, payload);
         this.log(`sent ::${command}`);
+    }
+
+    /** Perform an action built by src/Actions.ts - walk, interact, click a button. */
+    act(action: Action): void {
+        const payload = new Packet(action.payload.length + 1);
+        payload.pdata(action.payload);
+        this.sendPacket(action.opcode, action.payload.length ? payload : undefined, action.name);
+        this.log(`sent ${action.name}`);
+        this.emit('acted', action);
     }
 
     private async readLoop(): Promise<void> {

@@ -11,8 +11,38 @@ npm run gui                                        # watch page on http://localh
 npx tsx src/index.ts --cmd "~loc ghost_chest_closed"   # one-shot, prints replies
 ```
 
-`--cmd` takes a command **without** the leading `::` and can be repeated. `--trace` prints every
-server packet, which is how you find a desync. `--help` lists the rest.
+`--cmd` is repeatable and takes either an **action** or a `::` command; anything that is not a
+known verb is treated as a command, so `~loc ghost_chest_closed` just works. The same language is
+accepted by the watch page's command box.
+
+| verb | |
+| --- | --- |
+| `walk <x> <z> [run]` | move |
+| `oploc <x> <z> <locId> [op]` | interact with scenery, op 1-5 |
+| `opobj <x> <z> <objId> [op]` | interact with a ground item |
+| `opnpc <slot> [op]` | interact with an npc - see the note below |
+| `opheld <obj> <slot> <com> [op]` | use an inventory item |
+| `button <component>` / `continue <component>` | interface clicks and dialogue |
+
+```sh
+npx tsx src/index.ts --cmd "~loc ghost_chest_closed" --cmd "oploc 3094 3106 12000"
+#   The chest creaks open...
+```
+
+`--trace` prints every server packet, which is how you find a desync. `--help` lists the rest.
+
+### Two things about acting
+
+**Walking does not pathfind.** With `node.clientRoutefinder: true` (the engine default) the server
+trusts the waypoints it is given, because the real client routes before sending. A single distant
+point therefore walks in a straight line and stops at the first obstacle. Pass a full path, or set
+`clientRoutefinder: false` so the server routes to the last point - usually what a scripted test
+wants.
+
+**`opnpc` takes a slot, not a type.** The wire identifies an npc by its index in the player's local
+list, which is only knowable by decoding `NPC_INFO` - a bit-packed block this bot does not read
+yet. Locs and objs are addressed by coordinate and type, so they need no such tracking and work
+today. Talking to npcs is the next piece.
 
 ## The watch page
 
