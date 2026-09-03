@@ -2,6 +2,7 @@ import path from 'path';
 
 import Packet from '../Packet.js';
 import { Proxy } from './Proxy.js';
+import { WebProxy } from './Web.js';
 
 function arg(name: string, fallback: string): string {
     const i = process.argv.indexOf(`--${name}`);
@@ -40,4 +41,20 @@ proxy.on('injected', (i: { name: string }) => console.error(`[proxy] -> ${i.name
 proxy.on('closed', () => console.error(`[proxy] closed - relayed ${clientPackets} client / ${serverPackets} server packets`));
 
 const port = await proxy.listen();
-console.error(`[proxy] listening on ${port} -> ${arg('host', '127.0.0.1')}:${arg('port', '43594')}`);
+console.error(`[proxy] game socket on ${port} -> ${arg('host', '127.0.0.1')}:${arg('port', '43594')}`);
+
+if (!process.argv.includes('--no-web')) {
+    const web = new WebProxy(
+        {
+            port: parseInt(arg('web-port', '8899'), 10),
+            upstreamHost: arg('host', '127.0.0.1'),
+            upstreamWebPort: parseInt(arg('upstream-web', '8888'), 10),
+            upstreamGamePort: parseInt(arg('port', '43594'), 10),
+            verbose: true
+        },
+        proxy
+    );
+
+    const webPort = await web.listen();
+    console.error(`[proxy] watch the client at http://localhost:${webPort}/rs2.cgi`);
+}

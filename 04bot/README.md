@@ -72,8 +72,18 @@ on your own change instead. The generator merges both classes and fails loudly o
 test can drive the character you are watching.
 
 ```sh
-npx tsx src/proxy/cli.ts --listen 43600
-npx tsx src/index.ts --port 43600 --cmd "~maxme"   # anything can connect through it
+npx tsx src/proxy/cli.ts                 # game socket on 43600, client served on 8899
+```
+
+Then open **http://localhost:8899/rs2.cgi** in any browser and play normally. The client builds
+its socket url from `location.host`, so loading it from here is all it takes - nothing in the
+client is modified, or even aware. A test can then act on that session while you watch.
+
+The headless bot can go through it too, over either transport:
+
+```sh
+npx tsx src/index.ts --port 43600 --cmd "~maxme"            # tcp
+npx tsx src/index.ts --ws --port 8899 --cmd "~maxme"        # websocket, same path as the browser
 ```
 
 **Why a full proxy rather than injecting into the client's socket.** Opcodes are masked by a
@@ -86,9 +96,18 @@ Reading the client's seed needs its login block, which is RSA'd to the server, s
 the server's private key. That is fine here and only here - this is a harness for a server we run,
 and it is not something to point at anyone else's.
 
-Verified end to end: with a client connected through it, the proxy injected a loc spawn, the server
-acted on it, the zone update came back re-framed, and the client decoded the new loc - all while
-the client's own commands kept working, with no desync over ~350 packets.
+**Two sockets arrive and they are told apart by the client's first byte**, exactly as the engine
+does it: 14 opens a game session, 15 opens the on-demand cache. The game socket is re-framed; the
+cache socket is relayed byte-for-byte, since it carries no game state. Miss that split and the
+client never finishes loading.
+
+Verified end to end:
+
+- the proxy injected a loc spawn on a live session, the server acted, the zone update came back
+  re-framed, and the client decoded loc 12000 at the right tile - while the client's own
+  `::~maxme` kept working, ~350 packets, no desync
+- the real browser client loads through it to the login screen and streams its cache over the
+  relayed socket ("Loading extra files")
 
 ## Limits
 

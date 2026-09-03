@@ -36,6 +36,7 @@ if (process.argv.includes('--help') || (commands.length === 0 && !gui)) {
   --pass <pw>       default "x"
   --host <host>     default 127.0.0.1
   --port <port>     default 43594
+  --ws              connect over WebSocket (use with the web proxy's port)
   --web <url>       base web url for the cache CRCs, default http://127.0.0.1:8888
   --key <path>      RSA key PEM, default ../engine/data/config/private.pem
                     (public.pem is unusable: its modulus and exponent are transposed)
@@ -60,7 +61,8 @@ const bot = new Bot({
     publicKeyPath: arg('key', path.resolve('../engine/data/config/private.pem'))!,
     crcUrl: `${arg('web', 'http://127.0.0.1:8888')}/crc0`,
     verbose: process.argv.includes('--verbose'),
-    tracePackets: process.argv.includes('--trace')
+    tracePackets: process.argv.includes('--trace'),
+    ws: process.argv.includes('--ws')
 });
 
 const delay = parseInt(arg('delay', '1200')!, 10);

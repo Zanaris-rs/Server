@@ -1,11 +1,13 @@
 import { EventEmitter } from 'events';
 import net from 'net';
+import { WebSocket } from 'ws';
 
 import Isaac from './Isaac.js';
 import Packet from './Packet.js';
 import { Rsa } from './Rsa.js';
 import { SERVER_PROT } from './ServerProt.js';
 import { Entity, WorldState } from './WorldState.js';
+import { Wire, tcpWire, wsWire } from './proxy/Wire.js';
 
 /** Client packet opcodes we send. */
 const CLIENT_CHEAT = 34;
@@ -49,11 +51,13 @@ export type BotOptions = {
     crcUrl: string;
     verbose: boolean;
     tracePackets?: boolean;
+    /** Connect over WebSocket instead of TCP - lets the bot go through the web proxy. */
+    ws?: boolean;
 };
 
 export class Bot extends EventEmitter {
     private readonly opts: BotOptions;
-    private socket: net.Socket | null = null;
+    private wire: Wire | null = null;
     private buffer: Buffer = Buffer.alloc(0);
     private waiter: { need: number; resolve: () => void } | null = null;
     private isaacIn: Isaac | null = null;
@@ -114,7 +118,7 @@ export class Bot extends EventEmitter {
     }
 
     private send(bytes: Uint8Array): void {
-        this.socket?.write(bytes);
+        this.wire?.write(bytes);
     }
 
     // ---- login ----
@@ -123,14 +127,24 @@ export class Bot extends EventEmitter {
         const crcs = await this.fetchCrcs();
 
         await new Promise<void>((resolve, reject) => {
-            this.socket = net.createConnection({ host: this.opts.host, port: this.opts.port }, resolve);
-            this.socket.on('data', this.onData);
-            this.socket.on('error', reject);
-            this.socket.on('close', () => {
-                this.closed = true;
-            });
+            if (this.opts.ws) {
+                const ws = new WebSocket(`ws://${this.opts.host}:${this.opts.port}/`, 'binary');
+                ws.binaryType = 'nodebuffer';
+                ws.on('open', resolve);
+                ws.on('error', reject);
+                this.wire = wsWire(ws);
+            } else {
+                const socket = net.createConnection({ host: this.opts.host, port: this.opts.port }, resolve);
+                socket.on('error', reject);
+                this.wire = tcpWire(socket);
+            }
         });
-        this.log(`connected to ${this.opts.host}:${this.opts.port}`);
+
+        this.wire!.onData(this.onData);
+        this.wire!.onClose(() => {
+            this.closed = true;
+        });
+        this.log(`connected to ${this.opts.host}:${this.opts.port} over ${this.opts.ws ? 'websocket' : 'tcp'}`);
 
         // handshake: opcode 14 + login server id
         this.send(Uint8Array.from([14, 0]));
@@ -323,7 +337,7 @@ export class Bot extends EventEmitter {
         if (this.keepalive) {
             clearInterval(this.keepalive);
         }
-        this.socket?.destroy();
+        this.wire?.close();
     }
 }
 

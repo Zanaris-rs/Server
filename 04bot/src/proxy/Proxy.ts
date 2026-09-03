@@ -6,6 +6,7 @@ import Packet from '../Packet.js';
 import { Rsa } from '../Rsa.js';
 import { CLIENT_PROT, ProtInfo, SERVER_PROT } from '../ServerProt.js';
 import { Reframer, reframe } from './Session.js';
+import { Wire, tcpWire } from './Wire.js';
 
 export type ProxyOptions = {
     listenPort: number;
@@ -51,7 +52,7 @@ export class Proxy extends EventEmitter {
     }
 
     listen(): Promise<number> {
-        this.server = net.createServer(socket => this.handle(socket));
+        this.server = net.createServer(socket => this.handleWire(tcpWire(socket)));
         return new Promise(resolve => {
             this.server!.listen(this.opts.listenPort, () => resolve(this.opts.listenPort));
         });
@@ -61,7 +62,7 @@ export class Proxy extends EventEmitter {
         this.server?.close();
     }
 
-    private async handle(client: net.Socket): Promise<void> {
+    async handleWire(client: Wire): Promise<void> {
         const reader = new ByteReader(client);
         let upstream: net.Socket | null = null;
 
@@ -73,12 +74,12 @@ export class Proxy extends EventEmitter {
             }
             await reader.take(1); // login server id
 
-            client.write(Buffer.alloc(8));
-            client.write(Buffer.from([0]));
+            client.write(new Uint8Array(8));
+            client.write(Uint8Array.from([0]));
             const ourSeed = Buffer.alloc(8);
             ourSeed.writeInt32BE(rnd(), 0);
             ourSeed.writeInt32BE(rnd(), 4);
-            client.write(ourSeed);
+            client.write(new Uint8Array(ourSeed));
 
             const loginOpcode = (await reader.take(1))[0];
             if (loginOpcode !== 16 && loginOpcode !== 18) {
@@ -107,7 +108,7 @@ export class Proxy extends EventEmitter {
 
             // --- log in to the real server as ourselves, with our own seed ---
             upstream = net.createConnection({ host: this.opts.serverHost, port: this.opts.serverPort });
-            const up = new ByteReader(upstream);
+            const up = new ByteReader(tcpWire(upstream));
             await new Promise<void>((resolve, reject) => {
                 upstream!.once('connect', resolve);
                 upstream!.once('error', reject);
@@ -149,13 +150,13 @@ export class Proxy extends EventEmitter {
             const reply = (await up.take(1))[0];
             if (reply !== 2) {
                 this.log(`server rejected login with code ${reply}`);
-                client.write(Buffer.from([reply]));
-                client.end();
+                client.write(Uint8Array.from([reply]));
+                client.close();
                 upstream.end();
                 return;
             }
             const tail = await up.take(2);
-            client.write(Buffer.concat([Buffer.from([2]), tail]));
+            client.write(new Uint8Array(Buffer.concat([Buffer.from([2]), tail])));
             this.log(`session established for "${username}"`);
 
             // --- from here both sides are re-framed independently ---
@@ -199,18 +200,17 @@ export class Proxy extends EventEmitter {
                 }
                 shutdownOnce = true;
                 this.inject = null;
-                client.destroy();
+                client.close();
                 upstream?.destroy();
                 this.emit('closed', { username });
             };
-            client.on('close', shutdown);
-            client.on('error', shutdown);
+            client.onClose(shutdown);
             upstream.on('close', shutdown);
             upstream.on('error', shutdown);
         } catch (err) {
             this.log(`session failed: ${err instanceof Error ? err.message : String(err)}`);
             this.emit('error', err);
-            client.destroy();
+            client.close();
             upstream?.destroy();
         }
     }
@@ -223,8 +223,8 @@ class ByteReader {
     private streaming = false;
     onData: ((chunk: Buffer) => void) | null = null;
 
-    constructor(socket: net.Socket) {
-        socket.on('data', chunk => {
+    constructor(wire: Wire) {
+        wire.onData(chunk => {
             if (this.streaming) {
                 this.onData?.(chunk);
                 return;
