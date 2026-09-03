@@ -41,6 +41,7 @@ if (process.argv.includes('--help') || (commands.length === 0 && !gui)) {
                     (public.pem is unusable: its modulus and exponent are transposed)
   --delay <ms>      wait between commands, default 1200
   --settle <ms>     wait after the last command before quitting, default 2500
+  --dump-world      print the tracked world entities before quitting
   --trace           print every server packet to stderr
   --verbose         log connection details to stderr
 
@@ -96,6 +97,15 @@ try {
     }
 
     await bot.wait(settle);
+
+    if (process.argv.includes('--dump-world')) {
+        const w = bot.world;
+        console.log(`world: origin ${w.originX},${w.originZ}  zone ${w.playerZoneX},${w.playerZoneZ}  entities ${w.entities.size}`);
+        for (const e of w.entities.values()) {
+            console.log(`  ${e.kind} type=${e.type} at ${e.x},${e.z}`);
+        }
+    }
+
     bot.logout();
     await bot.wait(600);
     shutdown(0);

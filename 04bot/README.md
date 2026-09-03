@@ -66,6 +66,30 @@ OBJ_ADD is 60, ...) follows an `UPDATE_ZONE_*_FOLLOWS` header as ordinary top-le
 them and the reader desyncs the first time a loc or obj changes near you - which is easy to blame
 on your own change instead. The generator merges both classes and fails loudly on a collision.
 
+## The re-framing proxy
+
+`src/proxy/` is a man-in-the-middle for the game socket that can act on the player's behalf, so a
+test can drive the character you are watching.
+
+```sh
+npx tsx src/proxy/cli.ts --listen 43600
+npx tsx src/index.ts --port 43600 --cmd "~maxme"   # anything can connect through it
+```
+
+**Why a full proxy rather than injecting into the client's socket.** Opcodes are masked by a
+keystream that the client also drives, one int per packet. Injecting a single packet shifts every
+later client packet by one int and the server starts reading garbage. So the proxy terminates both
+ends: it runs its own login to the server with its own seed and re-masks every opcode in transit.
+The two keystreams are then independent and it can speak to the server whenever it likes.
+
+Reading the client's seed needs its login block, which is RSA'd to the server, so the proxy holds
+the server's private key. That is fine here and only here - this is a harness for a server we run,
+and it is not something to point at anyone else's.
+
+Verified end to end: with a client connected through it, the proxy injected a loc spawn, the server
+acted on it, the zone update came back re-framed, and the client decoded the new loc - all while
+the client's own commands kept working, with no desync over ~350 packets.
+
 ## Limits
 
 It speaks only as much protocol as it needs: it does not render, walk, or click on things. It
