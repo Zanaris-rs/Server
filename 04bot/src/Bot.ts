@@ -1,9 +1,11 @@
+import { EventEmitter } from 'events';
 import net from 'net';
 
 import Isaac from './Isaac.js';
 import Packet from './Packet.js';
 import { Rsa } from './Rsa.js';
 import { SERVER_PROT } from './ServerProt.js';
+import { Entity, WorldState } from './WorldState.js';
 
 /** Client packet opcodes we send. */
 const CLIENT_CHEAT = 34;
@@ -16,6 +18,10 @@ const IF_BUTTON = 86;
 const LOGOUT_COMPONENT = 2458;
 
 const MESSAGE_GAME = 196;
+const REBUILD_NORMAL = 219;
+const UPDATE_ZONE_FULL_FOLLOWS = 144;
+const UPDATE_ZONE_PARTIAL_FOLLOWS = 155;
+const UPDATE_ZONE_PARTIAL_ENCLOSED = 112;
 
 const LOGIN_ERRORS: Record<number, string> = {
     3: 'invalid username or password',
@@ -45,7 +51,7 @@ export type BotOptions = {
     tracePackets?: boolean;
 };
 
-export class Bot {
+export class Bot extends EventEmitter {
     private readonly opts: BotOptions;
     private socket: net.Socket | null = null;
     private buffer: Buffer = Buffer.alloc(0);
@@ -57,8 +63,11 @@ export class Bot {
 
     /** Every game message the server sent us, in order. */
     readonly messages: string[] = [];
+    /** What the server has told us about the world around the bot. */
+    readonly world = new WorldState();
 
     constructor(opts: BotOptions) {
+        super();
         this.opts = opts;
     }
 
@@ -172,6 +181,8 @@ export class Bot {
         this.isaacOut = new Isaac(seed);
         this.isaacIn = new Isaac(seed.map(s => s + 50));
 
+        this.emit('status', { connected: true, username: this.opts.username });
+
         this.readLoop();
         this.keepalive = setInterval(() => this.sendPacket(NO_TIMEOUT), 15000);
     }
@@ -237,11 +248,7 @@ export class Bot {
 
                 const payload = length > 0 ? await this.take(length) : new Packet(0);
 
-                if (opcode === MESSAGE_GAME) {
-                    const text = payload.gjstr();
-                    this.messages.push(text);
-                    console.log(text);
-                }
+                this.dispatch(opcode, payload);
             }
         } catch (err) {
             if (!this.closed && err instanceof Error) {
@@ -267,11 +274,51 @@ export class Bot {
         this.log('sent logout');
     }
 
+    private dispatch(opcode: number, payload: Packet): void {
+        if (opcode === MESSAGE_GAME) {
+            const text = payload.gjstr();
+            this.messages.push(text);
+            console.log(text);
+            this.emit('message', text);
+            return;
+        }
+
+        if (opcode === REBUILD_NORMAL) {
+            this.world.onRebuild(payload.g2(), payload.g2());
+            this.emit('world', { reset: true });
+            return;
+        }
+
+        if (opcode === UPDATE_ZONE_FULL_FOLLOWS || opcode === UPDATE_ZONE_PARTIAL_FOLLOWS) {
+            this.world.onZoneHeader(payload.g1(), payload.g1());
+            return;
+        }
+
+        if (opcode === UPDATE_ZONE_PARTIAL_ENCLOSED) {
+            // this one carries its own zone header before the packed sub-packets
+            this.world.onZoneHeader(payload.g1(), payload.g1());
+            const touched = this.world.applyEnclosed(payload);
+            if (touched.length) {
+                this.emit('world', { entities: touched });
+            }
+            return;
+        }
+
+        // zone sub-packets also arrive at the top level, after a zone header
+        if (WorldState.zoneProtLength(opcode) !== undefined) {
+            const entity = this.world.applyZoneProt(opcode, payload);
+            this.emit('world', { entities: entity ? [entity] : [] });
+        }
+    }
+
     async wait(ms: number): Promise<void> {
         await new Promise(resolve => setTimeout(resolve, ms));
     }
 
     close(): void {
+        if (!this.closed) {
+            this.emit('status', { connected: false, username: this.opts.username });
+        }
         this.closed = true;
         if (this.keepalive) {
             clearInterval(this.keepalive);

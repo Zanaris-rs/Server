@@ -1,6 +1,7 @@
 import path from 'path';
 
 import { Bot } from './Bot.js';
+import { GuiServer } from './gui/GuiServer.js';
 
 function arg(name: string, fallback?: string): string | undefined {
     const i = process.argv.indexOf(`--${name}`);
@@ -18,13 +19,18 @@ function args(name: string): string[] {
 }
 
 const commands = args('cmd');
+const gui = process.argv.includes('--gui');
 
-if (process.argv.includes('--help') || commands.length === 0) {
-    console.log(`04bot - log in to the local server and run commands, printing the game messages it sends back.
+if (process.argv.includes('--help') || (commands.length === 0 && !gui)) {
+    console.log(`04bot - log in to the local server, run commands, and watch what the server reports back.
 
-  npx tsx src/index.ts --cmd "~chestdiag"
-  npx tsx src/index.ts --user matt --cmd "give dragon_scimitar 1" --cmd "~chestdiag"
+  npx tsx src/index.ts --gui
+  npx tsx src/index.ts --cmd "~loc ghost_chest_closed"
+  npx tsx src/index.ts --gui --user watcher --cmd "give dragon_scimitar 1"
 
+  --gui             open a watch page: live messages, a world view, and a command box.
+                    Stays connected until you stop it with ctrl+c.
+  --gui-port <n>    port for that page, default 4004
   --cmd <command>   a :: command WITHOUT the leading "::" (repeatable, run in order)
   --user <name>     default "bot"
   --pass <pw>       default "x"
@@ -35,12 +41,13 @@ if (process.argv.includes('--help') || commands.length === 0) {
                     (public.pem is unusable: its modulus and exponent are transposed)
   --delay <ms>      wait between commands, default 1200
   --settle <ms>     wait after the last command before quitting, default 2500
+  --trace           print every server packet to stderr
   --verbose         log connection details to stderr
 
 Requires the server to be running with node.production = false, since :: commands
 are gated on that. Keep the username and password short: the dev RSA key is small
 and the whole login block must fit inside it.`);
-    process.exit(commands.length === 0 ? 1 : 0);
+    process.exit(commands.length === 0 && !gui ? 1 : 0);
 }
 
 const bot = new Bot({
@@ -57,8 +64,21 @@ const bot = new Bot({
 
 const delay = parseInt(arg('delay', '1200')!, 10);
 const settle = parseInt(arg('settle', '2500')!, 10);
+let ui: GuiServer | null = null;
+
+function shutdown(code: number): never {
+    ui?.close();
+    bot.close();
+    process.exit(code);
+}
 
 try {
+    if (gui) {
+        ui = new GuiServer(bot);
+        const port = await ui.listen(parseInt(arg('gui-port', '4004')!, 10));
+        console.log(`04bot watch page: http://localhost:${port}`);
+    }
+
     await bot.connect();
 
     for (const command of commands) {
@@ -66,13 +86,20 @@ try {
         bot.cheat(command);
     }
 
+    if (gui) {
+        console.log('connected - type commands in the page, ctrl+c to stop');
+        process.on('SIGINT', () => {
+            bot.logout();
+            setTimeout(() => shutdown(0), 600);
+        });
+        await new Promise(() => {}); // stay connected until interrupted
+    }
+
     await bot.wait(settle);
     bot.logout();
     await bot.wait(600);
-    bot.close();
-    process.exit(0);
+    shutdown(0);
 } catch (err) {
     console.error(`04bot: ${err instanceof Error ? err.message : String(err)}`);
-    bot.close();
-    process.exit(1);
+    shutdown(1);
 }
