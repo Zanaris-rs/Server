@@ -26,6 +26,13 @@ export class GuiServer {
         this.bot = bot;
 
         bot.on('message', (text: string) => this.broadcast('message', { text }));
+        // npc and player dialogue is interface text, not MESSAGE_GAME - without this the page
+        // shows none of a conversation, which is most of what a quest scenario does
+        bot.on('text', ({ text }: { text: string }) => {
+            if (text.trim()) {
+                this.broadcast('message', { text: `  ${text.replace(/<[^>]*>/g, '')}` });
+            }
+        });
         bot.on('status', (status: unknown) => this.broadcast('status', status));
         bot.on('world', () => this.broadcast('world', this.snapshot()));
     }

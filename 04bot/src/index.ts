@@ -48,6 +48,7 @@ if (process.argv.includes('--help') || (commands.length === 0 && !gui)) {
   --delay <ms>      wait between commands, default 1200
   --settle <ms>     wait after the last command before quitting, default 2500
   --dump-world      print the tracked world entities before quitting
+  --dump-npcs       print the visible npcs and their slots
   --trace           print every server packet to stderr
   --verbose         log connection details to stderr
 
@@ -104,6 +105,13 @@ try {
     }
 
     await bot.wait(settle);
+
+    if (process.argv.includes('--dump-npcs')) {
+        console.log(`npcs visible: ${bot.npcs.byNid.size}${bot.npcs.desynced ? ' (DESYNCED)' : ''}`);
+        for (const n of Array.from(bot.npcs.byNid.values()).slice(0, 40)) {
+            console.log(`  nid=${n.nid} type=${n.ntype} at +${n.dx},+${n.dz}`);
+        }
+    }
 
     if (process.argv.includes('--dump-world')) {
         const w = bot.world;

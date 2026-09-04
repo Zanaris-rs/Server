@@ -7,6 +7,8 @@ import Isaac from './Isaac.js';
 import Packet from './Packet.js';
 import { Rsa } from './Rsa.js';
 import { CLIENT_PROT, SERVER_PROT } from './ServerProt.js';
+import { dispatchGame } from './GameDispatch.js';
+import { NpcTracker } from './NpcTracker.js';
 import { Entity, WorldState } from './WorldState.js';
 import { Wire, tcpWire, wsWire } from './proxy/Wire.js';
 
@@ -20,11 +22,6 @@ const IF_BUTTON = 86;
 /** `logout:try_logout` in content/pack/interface.pack - runs content's p_logout. */
 const LOGOUT_COMPONENT = 2458;
 
-const MESSAGE_GAME = 196;
-const REBUILD_NORMAL = 219;
-const UPDATE_ZONE_FULL_FOLLOWS = 144;
-const UPDATE_ZONE_PARTIAL_FOLLOWS = 155;
-const UPDATE_ZONE_PARTIAL_ENCLOSED = 112;
 
 const LOGIN_ERRORS: Record<number, string> = {
     3: 'invalid username or password',
@@ -70,10 +67,17 @@ export class Bot extends EventEmitter {
     readonly messages: string[] = [];
     /** What the server has told us about the world around the bot. */
     readonly world = new WorldState();
+    /** Visible npcs, so we can address them by slot. */
+    readonly npcs = new NpcTracker();
 
     constructor(opts: BotOptions) {
         super();
         this.opts = opts;
+
+        this.on('message', (text: string) => {
+            this.messages.push(text);
+            console.log(text);
+        });
     }
 
     private log(...args: unknown[]): void {
@@ -167,7 +171,9 @@ export class Bot extends EventEmitter {
         for (const s of seed) {
             block.p4(s);
         }
-        block.p4(rnd()); // uid
+        // must be positive: the engine compares uids unsigned (`popInt() >>> 0` in p_finduid),
+        // so a negative uid makes World.getPlayerByUid miss and every p_finduid check fail
+        block.p4(Math.floor(Math.random() * 0x7fffffff)); // uid
         block.pjstr(this.opts.username);
         block.pjstr(this.opts.password);
         const encrypted = rsa.encrypt(block.slice());
@@ -308,40 +314,7 @@ export class Bot extends EventEmitter {
     }
 
     private dispatch(opcode: number, payload: Packet): void {
-        if (opcode === MESSAGE_GAME) {
-            const text = payload.gjstr();
-            this.messages.push(text);
-            console.log(text);
-            this.emit('message', text);
-            return;
-        }
-
-        if (opcode === REBUILD_NORMAL) {
-            this.world.onRebuild(payload.g2(), payload.g2());
-            this.emit('world', { reset: true });
-            return;
-        }
-
-        if (opcode === UPDATE_ZONE_FULL_FOLLOWS || opcode === UPDATE_ZONE_PARTIAL_FOLLOWS) {
-            this.world.onZoneHeader(payload.g1(), payload.g1());
-            return;
-        }
-
-        if (opcode === UPDATE_ZONE_PARTIAL_ENCLOSED) {
-            // this one carries its own zone header before the packed sub-packets
-            this.world.onZoneHeader(payload.g1(), payload.g1());
-            const touched = this.world.applyEnclosed(payload);
-            if (touched.length) {
-                this.emit('world', { entities: touched });
-            }
-            return;
-        }
-
-        // zone sub-packets also arrive at the top level, after a zone header
-        if (WorldState.zoneProtLength(opcode) !== undefined) {
-            const entity = this.world.applyZoneProt(opcode, payload);
-            this.emit('world', { entities: entity ? [entity] : [] });
-        }
+        dispatchGame(opcode, payload, this.world, this.npcs, (event, data) => this.emit(event, data));
     }
 
     async wait(ms: number): Promise<void> {

@@ -96,6 +96,58 @@ OBJ_ADD is 60, ...) follows an `UPDATE_ZONE_*_FOLLOWS` header as ordinary top-le
 them and the reader desyncs the first time a loc or obj changes near you - which is easy to blame
 on your own change instead. The generator merges both classes and fails loudly on a collision.
 
+## Scenarios
+
+An end-to-end quest test. Each run creates a fresh character, so it always starts from nothing.
+
+```sh
+npm run scenario                               # headless, prints progress
+npx tsx src/scenario.ts --gui                  # watch the log and world view in a page
+npx tsx src/scenario.ts --attach               # drive YOUR character in the real client
+npx tsx src/scenario.ts --show-dialogue         # print every line the npcs say
+```
+
+### Watching it
+
+`--gui` serves the watch page on :4004 and waits six seconds before starting, so you can open it
+first. Dialogue is forwarded there too, so the whole conversation streams past as it happens.
+
+`--attach` is the one worth using. It starts the proxy, serves the client on :8899, and waits:
+
+```
+Open http://localhost:8899/rs2.cgi and log in.
+The scenario starts once you are in game.
+```
+
+Log in on a character that has not started the quest, and five seconds later it plays the quest
+**as your character, in the real 3D client**, while you watch. The proxy re-masks every opcode on
+its own keystream, so acting on the session never disturbs the client - verified by driving a full
+quest through a live session with no desync.
+
+`src/scenarios/RuneMysteries.ts` plays the quest start to finish - Duke Horacio, Sedridor, Aubury,
+Sedridor - and asserts `%runemysteries` after every stage. Chat text only proves a dialogue ran;
+the varp is what proves the quest advanced.
+
+Four things had to exist before a quest could be driven at all, and each is worth knowing:
+
+- **Npc slots.** `OPNPC` addresses an npc by its index in the player's local list, which is only
+  knowable by decoding the bit-packed `NPC_INFO` block (`src/NpcTracker.ts`).
+- **Dialogue text is not chat.** `~chatnpc` and `~mesbox` set interface text (`IF_SETTEXT`), not
+  `MESSAGE_GAME`, so a scenario watching the message channel sees nothing of a conversation.
+- **Continues need no component.** `ResumePauseButtonHandler` ignores its payload entirely - it
+  only checks that a script is paused - so "click to continue" works with any id. Choices are
+  different: they need `IF_BUTTON` on the right `multi2`/`multi3` option component.
+- **A `::` command mid-dialogue disturbs it.** Running a debugproc while a script sits on
+  `p_pausebutton` stalled the quest at the talisman handover until the assertions were moved out
+  of the conversation.
+
+And one that cost a debugging round: **`~mesbox` pauses**. The text "gives you a package" is on
+screen a beat before the `inv_add` and varp assignment that follow it, so asserting on the text
+reads the state too early. `Session.idle()` waits for the conversation to go quiet instead.
+
+Positions are teleports, via a `testkit` content plugin, because the server trusts client
+waypoints and a bot cannot route itself up a castle staircase or into a basement.
+
 ## The re-framing proxy
 
 `src/proxy/` is a man-in-the-middle for the game socket that can act on the player's behalf, so a
